@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex, nofollow" />
+<title>SentinelQuant · Sign in</title>
+<style id="sq-login-css">
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #000; color: #e6e6f0;
+    font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+  .sq-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .sq-card { width: min(100%, 380px); background: #0a0a0f; border: 1px solid #1a1a24; border-radius: 12px; padding: 28px; }
+  .sq-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .sq-mark { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
+    border: 1px solid #7b61ff80; color: #7b61ff; font-weight: 700; }
+  .sq-brand b { display: block; letter-spacing: .02em; }
+  .sq-brand span { font-size: 12px; color: #8a8aa0; }
+  .sq-gate label { display: block; font-size: 12px; color: #8a8aa0; margin: 14px 0 6px; }
+  .sq-gate input { width: 100%; height: 44px; padding: 0 12px; font: inherit; font-size: 16px; color: #e6e6f0;
+    background: #000; border: 1px solid #1a1a24; border-radius: 8px; outline: none; }
+  .sq-gate input:focus { border-color: #00f0ff; box-shadow: 0 0 0 3px #00f0ff22; }
+  .sq-gate button { width: 100%; height: 44px; margin-top: 20px; font: inherit; font-weight: 600; letter-spacing: .03em;
+    color: #000; background: #00f0ff; border: 0; border-radius: 8px; cursor: pointer; }
+  .sq-gate button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .sq-gate button[disabled] { opacity: .6; cursor: progress; }
+  .sq-msg { min-height: 20px; margin-top: 12px; font-size: 13px; color: #8a8aa0; }
+  .sq-msg.err { color: #ff2a5f; }
+  .sq-foot { margin-top: 18px; font-size: 12px; color: #5a5a6e; }
+</style>
+</head>
+<body>
+<main class="sq-gate" id="gate">
+  <form class="sq-card" id="form" autocomplete="on">
+    <div class="sq-brand">
+      <div class="sq-mark">S</div>
+      <div><b>SentinelQuant</b><span>Private dashboard · invited people only</span></div>
+    </div>
+    <label for="user">Username</label>
+    <input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+    <label for="pass">Password</label>
+    <input id="pass" name="password" type="password" autocomplete="current-password" required />
+    <button id="go" type="submit">Unlock</button>
+    <div class="sq-msg" id="msg" role="status" aria-live="polite"></div>
+    <div class="sq-foot">Content is end-to-end encrypted and only decrypts in your browser.</div>
+  </form>
+</main>
+<script>
+{
+  const ACCESS = {"version":1,"iterations":600000,"users":{"8a26f55aa02084fd9ec2ef8704d1a717c372b619a68257a8251e123daa6d5bb4":{"salt":"L2d/w+nmaw2Bw4DjIFK1fg==","iv":"SvmfQA5Ujy6K45NZ","wrapped":"E/WheXFGmMoaeIzfaE59ULkcUIyuuZqjShLVLfGkopx6/TwRgJ1nXVZIH+SJ1JNV"},"e5570199bda87a1f6b2704a41be7635620db3a04b3f48cee43e1eee09e6f6df9":{"salt":"/be7OFiH4eLTCKRwy4wKTQ==","iv":"bHLMYGaoGk3mKIqA","wrapped":"L/wDNJ4nJtmLCqYOkTyk0ZhMAjLuBjetI5ZTlNUy/PkmS0xnNBzFCrgCGL5xTsFx"}}};
+  const KEY = "sq-session";
+  const $ = (id) => document.getElementById(id);
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const b64 = (u) => btoa(String.fromCharCode(...new Uint8Array(u)));
+  const say = (t, err = false) => { $("msg").textContent = t; $("msg").className = err ? "sq-msg err" : "sq-msg"; };
+
+  async function userId(name) {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("sentinelquant:" + name.trim().toLowerCase()));
+    return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function unwrap(name, password) {
+    const u = ACCESS.users[await userId(name)];
+    if (!u) return null;
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+    const kek = await crypto.subtle.deriveKey(
+      { name: "PBKDF2", hash: "SHA-256", salt: unb64(u.salt), iterations: ACCESS.iterations },
+      base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    try {
+      return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(u.iv) }, kek, unb64(u.wrapped)));
+    } catch { return null; }
+  }
+
+  async function open(rawKey) {
+    const res = await fetch("app.enc", { cache: "no-store" });
+    if (!res.ok) throw new Error("could not load the dashboard (" + res.status + ")");
+    const enc = await res.json();
+    const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(enc.iv) }, key, unb64(enc.ct));
+    const app = JSON.parse(new TextDecoder().decode(plain));
+    document.title = "SentinelQuant";
+    document.documentElement.className = "bg-black";
+    const style = document.createElement("style");
+    style.textContent = app.css;
+    document.head.appendChild(style);
+    $("gate").remove();
+    document.getElementById("sq-login-css").remove();
+    const root = document.createElement("div");
+    root.id = "root";
+    document.body.prepend(root);
+    const lock = document.createElement("button");
+    lock.id = "lock";
+    lock.type = "button";
+    lock.textContent = "Lock";
+    lock.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:50;height:32px;padding:0 12px;font:500 12px Inter,system-ui,sans-serif;color:#8a8aa0;background:#0a0a0f;border:1px solid #1a1a24;border-radius:8px;cursor:pointer";
+    lock.addEventListener("click", () => { try { sessionStorage.removeItem(KEY); sessionStorage.removeItem("sq-user"); } catch {} location.reload(); });
+    document.body.appendChild(lock);
+    // The app needs the same key to decrypt the bot's live state (state.enc), which it polls.
+    window.__SQ_KEY__ = rawKey;
+    // Who signed in: keeps each person's Academy progress separate in this browser.
+    try { window.__SQ_USER__ = sessionStorage.getItem("sq-user") || "guest"; } catch { window.__SQ_USER__ = "guest"; }
+    const url = URL.createObjectURL(new Blob([app.js], { type: "text/javascript" }));
+    await import(url);
+  }
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("go").disabled = true;
+    say("Checking…");
+    try {
+      const raw = await unwrap($("user").value, $("pass").value);
+      if (!raw) { say("Wrong username or password.", true); $("pass").select(); return; }
+      say("Decrypting dashboard…");
+      try { sessionStorage.setItem(KEY, b64(raw)); sessionStorage.setItem("sq-user", $("user").value.trim().toLowerCase()); } catch {}
+      await open(raw);
+    } catch (err) {
+      say(String(err.message || err), true);
+    } finally {
+      const b = $("go");
+      if (b) b.disabled = false;
+    }
+  });
+
+  let saved = null;
+  try { saved = sessionStorage.getItem(KEY); } catch {}
+  if (saved) {
+    say("Restoring session…");
+    open(unb64(saved)).catch(() => { try { sessionStorage.removeItem(KEY); } catch {} say("Session expired, please sign in again."); });
+  } else {
+    $("user").focus();
+  }
+}
+</script>
+</body>
+</html>
